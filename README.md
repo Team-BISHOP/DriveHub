@@ -11,7 +11,7 @@ The system is split into five independent Node.js services backed by isolated Po
 | Member | Role |
 | :--- | :--- |
 | **Pahasara** | Backend & Microservices Architecture |
-| **Avishka** | Frontend Application |
+| **Avishka** | Frontend & Microservices Architecture |
 | **Inshaf** | Unit & Integration Testing |
 
 ---

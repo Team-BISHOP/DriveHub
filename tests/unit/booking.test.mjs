@@ -36,6 +36,7 @@ test("health endpoint", async () => withServer(async (url) => {
 test("create validates required booking fields and date format", async () => withServer(async (url) => {
     assert.equal((await fetch(`${url}/bookings`, json({ customerEmail: "bad" }))).status, 400);
     assert.equal((await fetch(`${url}/bookings`, json(bookingInput({ startDate: "10-05-2026" })))).status, 400);
+    assert.equal((await fetch(`${url}/bookings`, json(bookingInput({ startDate: "2026-02-30" })))).status, 400);
 }));
 
 test("create rejects end date before start date", async () => withServer(async (url) => {
@@ -189,6 +190,7 @@ test("booking list supports optional uppercased status filter", async () => {
             assert.equal(filtered.status, 200);
             assert.deepEqual(params, ["CONFIRMED"]);
             assert.equal((await filtered.json())[0].status, "CONFIRMED");
+            assert.equal((await fetch(`${url}/bookings?status=unknown`)).status, 400);
         });
     } finally { pool.query = original; }
 });
@@ -237,6 +239,22 @@ test("cancel rejects ineligible status and missing booking", async () => {
             assert.equal((await fetch(`${url}/bookings/1/cancel`, { method: "POST" })).status, 404);
         });
     } finally { pool.query = original; }
+});
+
+test("cancel uses a conditional update to reject a concurrent state change", async () => {
+    const original = pool.query;
+    let published = false;
+    service.setPublishForTests(() => { published = true; });
+    pool.query = async (sql) => sql.startsWith("SELECT")
+        ? { rows: [row({ status: "CONFIRMED" })] }
+        : { rows: [] };
+    try {
+        await withServer(async (url) => {
+            const response = await fetch(`${url}/bookings/1/cancel`, { method: "POST" });
+            assert.equal(response.status, 409);
+            assert.equal(published, false);
+        });
+    } finally { pool.query = original; service.setPublishForTests(() => {}); }
 });
 
 test("pickup requires confirmed status and publishes pickup event", async () => {

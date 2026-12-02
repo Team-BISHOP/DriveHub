@@ -40,6 +40,7 @@ test("lists payments with optional booking filter", async () => {
             assert.equal(filtered.status, 200);
             assert.deepEqual(calls[1].params, [7]);
             assert.equal((await filtered.json())[0].bookingId, 7);
+            assert.equal((await fetch(`${url}/payments?bookingId=not-a-number`)).status, 400);
         });
     } finally { pool.query = original; }
 });
@@ -110,6 +111,19 @@ test("payment rejects paid state and missing payment when paying", async () => {
         await withServer(async (url) => {
             assert.equal((await fetch(`${url}/payments/1/pay`, request({ method: "CASH" }))).status, 409);
             assert.equal((await fetch(`${url}/payments/9/pay`, request({ method: "CASH" }))).status, 404);
+        });
+    } finally { pool.query = original; }
+});
+
+test("payment only transitions if the pending state has not changed", async () => {
+    const original = pool.query;
+    pool.query = async (sql) => sql.startsWith("SELECT")
+        ? { rows: [payment()] }
+        : { rows: [] };
+    try {
+        await withServer(async (url) => {
+            const response = await fetch(`${url}/payments/1/pay`, request({ method: "CASH" }));
+            assert.equal(response.status, 409);
         });
     } finally { pool.query = original; }
 });

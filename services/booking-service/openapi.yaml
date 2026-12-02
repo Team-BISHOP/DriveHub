@@ -13,6 +13,7 @@ paths:
         - { name: status, in: query, schema: { type: string, enum: [PENDING, CONFIRMED, PICKED_UP, RETURNED, CANCELLED] } }
       responses:
         "200": { description: List of bookings, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Booking" } } } } }
+        "400": { description: Invalid status filter }
     post:
       summary: Create a booking (checks Fleet service and prevents double booking)
       requestBody:
@@ -63,6 +64,7 @@ paths:
                 returnDate: { type: string, example: "2026-11-20", description: Optional, simulates a return date for demos }
       responses:
         "200": { description: Returned, content: { application/json: { schema: { $ref: "#/components/schemas/Booking" } } } }
+        "400": { description: Invalid return date }
         "409": { description: Booking is not PICKED_UP }
 components:
   schemas:
@@ -73,8 +75,8 @@ components:
         vehicleId: { type: integer, example: 1 }
         customerName: { type: string, example: Nimal Perera }
         customerEmail: { type: string, example: nimal@example.com }
-        startDate: { type: string, example: "2026-11-15" }
-        endDate: { type: string, example: "2026-11-18" }
+        startDate: { type: string, format: date, example: "2026-11-15" }
+        endDate: { type: string, format: date, example: "2026-11-18" }
     Booking:
       type: object
       properties:

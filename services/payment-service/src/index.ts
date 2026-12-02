@@ -90,7 +90,10 @@ app.get("/payments", async (req, res) => {
     const params: any[] = [];
     let sql = "SELECT * FROM payments";
     if (req.query.bookingId) {
-        params.push(Number(req.query.bookingId));
+        const { bookingId } = z.object({
+            bookingId: z.coerce.number().int().positive(),
+        }).parse({ bookingId: req.query.bookingId });
+        params.push(bookingId);
         sql += " WHERE booking_id = $1";
     }
     const { rows } = await pool.query(sql + " ORDER BY id", params);
@@ -120,13 +123,14 @@ app.post("/payments/:id/pay", async (req, res) => {
     if (!p) throw new HttpError(404, "Payment not found");
     if (!["PENDING", "FAILED"].includes(p.status)) throw new HttpError(409, `Payment is already ${p.status}`);
 
-    const declined = body.method === "CARD" && body.cardNumber!.endsWith("0000");
+    const declined = body.method === "CARD" && body.cardNumber?.endsWith("0000") === true;
     const status = declined ? "FAILED" : "PAID";
     const upd = await pool.query(
-        "UPDATE payments SET status=$2, method=$3, updated_at=now() WHERE id=$1 RETURNING *",
+        "UPDATE payments SET status=$2, method=$3, updated_at=now() WHERE id=$1 AND status IN ('PENDING','FAILED') RETURNING *",
         [id, status, body.method]
     );
     const out = upd.rows[0];
+    if (!out) throw new HttpError(409, "Payment status changed; reload and try again");
 
     const base = { paymentId: out.id, bookingId: out.booking_id, customerEmail: out.customer_email, amount: out.amount };
     if (declined) publishEvent("payment.failed", { ...base, reason: "Card declined" });

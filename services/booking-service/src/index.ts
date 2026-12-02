@@ -32,7 +32,13 @@ class HttpError extends Error {
 }
 
 // ---------- helpers ----------
-const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+const dateStr = z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+    .refine((value) => {
+        const date = new Date(`${value}T00:00:00.000Z`);
+        return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    }, "Use a valid calendar date");
 const dayDiff = (from: string, to: string) =>
     Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86_400_000);
 const money = (n: number) => Math.round(n * 100) / 100;
@@ -95,7 +101,9 @@ app.post("/bookings", async (req, res) => {
     // 1) Ask the Fleet service about the vehicle (REST call between services)
     let vehicle: any;
     try {
-        const r = await fetch(`${FLEET_URL}/vehicles/${b.vehicleId}`);
+        const r = await fetch(`${FLEET_URL}/vehicles/${b.vehicleId}`, {
+            signal: AbortSignal.timeout(3000),
+        });
         if (r.status === 404) throw new HttpError(404, "Vehicle not found");
         if (!r.ok) throw new Error(`Fleet service returned ${r.status}`);
         vehicle = await r.json();
@@ -151,7 +159,10 @@ app.get("/bookings", async (req, res) => {
     const params: any[] = [];
     let sql = "SELECT * FROM bookings";
     if (req.query.status) {
-        params.push(String(req.query.status).toUpperCase());
+        const { status } = z.object({
+            status: z.enum(["PENDING", "CONFIRMED", "PICKED_UP", "RETURNED", "CANCELLED"]),
+        }).parse({ status: String(req.query.status).toUpperCase() });
+        params.push(status);
         sql += " WHERE status = $1";
     }
     const { rows } = await pool.query(sql + " ORDER BY id", params);
@@ -165,18 +176,28 @@ app.get("/bookings/:id", async (req, res) => {
 app.post("/bookings/:id/cancel", async (req, res) => {
     const b = await getBooking(idParam(req));
     if (!["PENDING", "CONFIRMED"].includes(b.status)) throw new HttpError(409, `Cannot cancel a ${b.status} booking`);
-    const { rows } = await pool.query("UPDATE bookings SET status='CANCELLED' WHERE id=$1 RETURNING *", [b.id]);
-    publishEvent("booking.cancelled", { bookingId: b.id, customerEmail: b.customer_email });
-    res.json(toBooking(rows[0]));
+    const { rows } = await pool.query(
+        "UPDATE bookings SET status='CANCELLED' WHERE id=$1 AND status IN ('PENDING','CONFIRMED') RETURNING *",
+        [b.id]
+    );
+    if (!rows[0]) throw new HttpError(409, "Booking status changed; reload and try again");
+    const cancelled = rows[0];
+    publishEvent("booking.cancelled", { bookingId: cancelled.id, customerEmail: cancelled.customer_email });
+    res.json(toBooking(cancelled));
 });
 
 // Scenario 4: vehicle pickup and return
 app.post("/bookings/:id/pickup", async (req, res) => {
     const b = await getBooking(idParam(req));
     if (b.status !== "CONFIRMED") throw new HttpError(409, `Only CONFIRMED (paid) bookings can be picked up, this one is ${b.status}`);
-    const { rows } = await pool.query("UPDATE bookings SET status='PICKED_UP', picked_up_at=now() WHERE id=$1 RETURNING *", [b.id]);
-    publishEvent("booking.picked_up", { bookingId: b.id, customerEmail: b.customer_email });
-    res.json(toBooking(rows[0]));
+    const { rows } = await pool.query(
+        "UPDATE bookings SET status='PICKED_UP', picked_up_at=now() WHERE id=$1 AND status='CONFIRMED' RETURNING *",
+        [b.id]
+    );
+    if (!rows[0]) throw new HttpError(409, "Booking status changed; reload and try again");
+    const pickedUp = rows[0];
+    publishEvent("booking.picked_up", { bookingId: pickedUp.id, customerEmail: pickedUp.customer_email });
+    res.json(toBooking(pickedUp));
 });
 
 // Optional body { "returnDate": "YYYY-MM-DD" } lets you simulate a late return in the demo
@@ -187,9 +208,10 @@ app.post("/bookings/:id/return", async (req, res) => {
     const lateDays = Math.max(0, dayDiff(b.end_date, returnDate ?? today()));
     const lateFee = money(lateDays * b.daily_rate * LATE_FEE_MULTIPLIER);
     const { rows } = await pool.query(
-        "UPDATE bookings SET status='RETURNED', returned_at=now(), late_fee=$2 WHERE id=$1 RETURNING *",
+        "UPDATE bookings SET status='RETURNED', returned_at=now(), late_fee=$2 WHERE id=$1 AND status='PICKED_UP' RETURNING *",
         [b.id, lateFee]
     );
+    if (!rows[0]) throw new HttpError(409, "Booking status changed; reload and try again");
     publishEvent("booking.returned", {
         bookingId: b.id,
         customerEmail: b.customer_email,

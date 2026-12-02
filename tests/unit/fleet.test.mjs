@@ -73,6 +73,7 @@ test("listing supports no filters, status, category, and combined case-insensiti
             assert.deepEqual(calls[2].params, ["SUV"]);
             await fetch(`${url}/vehicles?status=maintenance&category=van`);
             assert.deepEqual(calls[3].params, ["MAINTENANCE", "VAN"]);
+            assert.equal((await fetch(`${url}/vehicles?status=UNKNOWN`)).status, 400);
         });
     } finally { pool.query = original; }
 });

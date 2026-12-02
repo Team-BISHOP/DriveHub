@@ -10,7 +10,7 @@ paths:
     get:
       summary: List notifications
       parameters:
-        - { name: bookingId, in: query, schema: { type: integer } }
+        - { name: bookingId, in: query, schema: { type: integer, minimum: 1 } }
       responses:
         "200":
           description: List of notifications
@@ -27,3 +27,4 @@ paths:
                     recipient: { type: string }
                     message: { type: string }
                     sentAt: { type: string }
+        "400": { description: Invalid bookingId filter }

@@ -132,7 +132,10 @@ app.get("/vehicles", async (req, res) => {
     const where: string[] = [];
     const params: any[] = [];
     if (req.query.status) {
-        params.push(String(req.query.status).toUpperCase());
+        const { status } = z.object({
+            status: z.enum(STATUSES),
+        }).parse({ status: String(req.query.status).toUpperCase() });
+        params.push(status);
         where.push(`status = $${params.length}`);
     }
     if (req.query.category) {

@@ -14,6 +14,7 @@ paths:
         - { name: category, in: query, schema: { type: string } }
       responses:
         "200": { description: List of vehicles, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Vehicle" } } } } }
+        "400": { description: Invalid status filter }
     post:
       summary: Add a vehicle
       requestBody:

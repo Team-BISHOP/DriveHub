@@ -8,11 +8,11 @@ The system is split into five independent Node.js services backed by isolated Po
 
 ## Team
 
-| Member | Role |
-| :--- | :--- |
-| **Pahasara** | Backend & Microservices Architecture |
-| **Avishka** | Frontend & Microservices Architecture |
-| **Inshaf** | Unit & Integration Testing |
+| Member       | Role                                  |
+| :----------- | :------------------------------------ |
+| **Pahasara** | Backend & Microservices Architecture  |
+| **Avishka**  | Frontend & Microservices Architecture |
+| **Inshaf**   | Unit & Integration Testing            |
 
 ---
 
@@ -31,21 +31,21 @@ Booking ----------> Fleet
 
 ### Services Overview
 
-| Service | Port | Database | Dependencies & Key Env Vars | Role |
-| :--- | :--- | :--- | :--- | :--- |
-| `fleet-service` | `3001` | `fleetdb` | `postgres` (`DATABASE_URL`) | Fleet CRUD, vehicle images (`/uploads`), status updates |
-| `booking-service` | `3002` | `bookingdb` | `postgres`, `rabbitmq`, `fleet-service` (`FLEET_URL`, `RABBITMQ_URL`) | Bookings, overlap checks, pickup & return |
-| `payment-service` | `3003` | `paymentdb` | `postgres`, `rabbitmq` (`RABBITMQ_URL`) | Payments, 20% deposits & refunds |
-| `notification-service` | `3004` | `notificationdb` | `postgres`, `rabbitmq` (`RABBITMQ_URL`) | Event notification log |
-| `analytics-service` | `3005` | `analyticsdb` | `postgres`, `rabbitmq`, all 4 core services (`FLEET_URL`, `BOOKING_URL`, `PAYMENT_URL`, `NOTIFY_URL`, `RABBITMQ_URL`) | Revenue, fleet & event metrics |
-| `frontend` | `5173` | - | Vite dev proxy (`/api/*` -> services `3001` to `3005`) | Web UI for customers, counter desk & analytics |
+| Service                | Port   | Database         | Dependencies & Key Env Vars                                                                                           | Role                                                    |
+| :--------------------- | :----- | :--------------- | :-------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ |
+| `fleet-service`        | `3001` | `fleetdb`        | `postgres` (`DATABASE_URL`)                                                                                           | Fleet CRUD, vehicle images (`/uploads`), status updates |
+| `booking-service`      | `3002` | `bookingdb`      | `postgres`, `rabbitmq`, `fleet-service` (`FLEET_URL`, `RABBITMQ_URL`)                                                 | Bookings, overlap checks, pickup & return               |
+| `payment-service`      | `3003` | `paymentdb`      | `postgres`, `rabbitmq` (`RABBITMQ_URL`)                                                                               | Payments, 20% deposits & refunds                        |
+| `notification-service` | `3004` | `notificationdb` | `postgres`, `rabbitmq` (`RABBITMQ_URL`)                                                                               | Event notification log                                  |
+| `analytics-service`    | `3005` | `analyticsdb`    | `postgres`, `rabbitmq`, all 4 core services (`FLEET_URL`, `BOOKING_URL`, `PAYMENT_URL`, `NOTIFY_URL`, `RABBITMQ_URL`) | Revenue, fleet & event metrics                          |
+| `frontend`             | `5173` | -                | Vite dev proxy (`/api/*` -> services `3001` to `3005`)                                                                | Web UI for customers, counter desk & analytics          |
 
 ### Tech Stack
 
-* **Backend:** Node.js 22, TypeScript, Express 5, Zod, Multer, Swagger UI
-* **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-* **Data & Messaging:** PostgreSQL 16 (`postgres:16-alpine`), RabbitMQ (`rabbitmq:3-management-alpine`)
-* **Infrastructure:** Docker Compose, GitHub Actions CI
+- **Backend:** Node.js 22, TypeScript, Express 5, Zod, Multer, Swagger UI
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
+- **Data & Messaging:** PostgreSQL 16 (`postgres:16-alpine`), RabbitMQ (`rabbitmq:3-management-alpine`)
+- **Infrastructure:** Docker Compose, GitHub Actions CI
 
 ---
 
@@ -61,13 +61,13 @@ docker compose up --build
 
 Optional `.env` overrides supported by `docker-compose.yml` (see `.env.example`):
 
-* `POSTGRES_USER` (default: `postgres`), `POSTGRES_PASSWORD` (default: `postgres`)
-* `RABBITMQ_USER` (default: `guest`), `RABBITMQ_PASSWORD` (default: `guest`)
+- `POSTGRES_USER` (default: `postgres`), `POSTGRES_PASSWORD` (default: `postgres`)
+- `RABBITMQ_USER` (default: `guest`), `RABBITMQ_PASSWORD` (default: `guest`)
 
 Useful Docker commands:
 
-* **Stop services (keeps database data and uploaded images):** `docker compose down`
-* **Reset everything (deletes `pgdata` and `fleet_uploads` volumes):** `docker compose down -v`
+- **Stop services (keeps database data and uploaded images):** `docker compose down`
+- **Reset everything (deletes `pgdata` and `fleet_uploads` volumes):** `docker compose down -v`
 
 ### 2. Start Frontend Application
 
@@ -87,26 +87,26 @@ Open `http://localhost:5173` in your browser. Vite proxies `/api/fleet`, `/api/b
 
 The web app includes a live health bar for all five services and six tabs:
 
-* **Explore Vehicles:** Browse available vehicles with photos, search by make/model/plate, filter by category, seed sample vehicles, and create bookings.
-* **Reservations & Payments:** Track bookings, pay pending invoices (card or cash), view printable invoices, and cancel bookings.
-* **Rental Counter Desk:** Handle vehicle pickups and returns with automatic late-fee calculation.
-* **Fleet Inventory:** Register vehicles with image upload (JPEG/PNG/WEBP/GIF up to 5MB) or image URL, edit details, delete vehicles, and switch status (`AVAILABLE`, `MAINTENANCE`, `RETIRED`).
-* **Live Event Stream:** View notification logs triggered by booking and payment events.
-* **Executive Analytics:** Inspect gross revenue, refunds, net revenue, event throughput, and financial stream metrics.
+- **Explore Vehicles:** Browse available vehicles with photos, search by make/model/plate, filter by category, seed sample vehicles, and create bookings.
+- **Reservations & Payments:** Track bookings, pay pending invoices (card or cash), view printable invoices, and cancel bookings.
+- **Rental Counter Desk:** Handle vehicle pickups and returns with automatic late-fee calculation.
+- **Fleet Inventory:** Register vehicles with image upload (JPEG/PNG/WEBP/GIF up to 5MB) or image URL, edit details, delete vehicles, and switch status (`AVAILABLE`, `MAINTENANCE`, `RETIRED`).
+- **Live Event Stream:** View notification logs triggered by booking and payment events.
+- **Executive Analytics:** Inspect gross revenue, refunds, net revenue, event throughput, and financial stream metrics.
 
 ---
 
 ## Useful Endpoints & Tools
 
-* **Frontend App:** `http://localhost:5173`
-* **Swagger API Docs:**
-  * Fleet: `http://localhost:3001/docs`
-  * Booking: `http://localhost:3002/docs`
-  * Payment: `http://localhost:3003/docs`
-  * Notification: `http://localhost:3004/docs`
-  * Analytics: `http://localhost:3005/docs`
-* **RabbitMQ Management UI:** `http://localhost:15672` (default credentials: `guest` / `guest`)
-* **Postman Collection:** Import `docs/postman/drivehub.postman_collection.json` and run folders sequentially.
+- **Frontend App:** `http://localhost:5173`
+- **Swagger API Docs:**
+  - Fleet: `http://localhost:3001/docs`
+  - Booking: `http://localhost:3002/docs`
+  - Payment: `http://localhost:3003/docs`
+  - Notification: `http://localhost:3004/docs`
+  - Analytics: `http://localhost:3005/docs`
+- **RabbitMQ Management UI:** `http://localhost:15672` (default credentials: `guest` / `guest`)
+- **Postman Collection:** Import `docs/postman/drivehub.postman_collection.json` and run folders sequentially.
 
 ---
 
@@ -127,17 +127,17 @@ The web app includes a live health bar for all five services and six tabs:
 
 ## Testing
 
-* **End-to-End Smoke Test** (requires `docker compose up` running):
+- **End-to-End Smoke Test** (requires `docker compose up` running):
   ```bash
   node scripts/e2e.mjs
   ```
-* **Unit Tests (per service):**
+- **Unit Tests (per service):**
   ```bash
   cd services/<service-name>
   npm test
   ```
   Example: `cd services/fleet-service && npm test` (or `node --test tests/unit/<serviceName>.test.mjs` with Node 22).
-* **Typecheck & Frontend Build:**
+- **Typecheck & Frontend Build:**
   ```bash
   cd services/fleet-service && npm run typecheck
   cd frontend && npm run build
@@ -150,6 +150,7 @@ The web app includes a live health bar for all five services and six tabs:
 PostgreSQL (`5432`) and RabbitMQ (`5672` AMQP / `15672` UI) expose host ports so you can run an individual service locally with hot reload:
 
 1. **Start infrastructure:**
+
    ```bash
    docker compose up -d postgres rabbitmq
    ```
@@ -163,9 +164,9 @@ PostgreSQL (`5432`) and RabbitMQ (`5672` AMQP / `15672` UI) expose host ports so
 
 Environment variables for other services when running outside Docker:
 
-* **Database URLs:** `bookingdb`, `paymentdb`, `notificationdb`, or `analyticsdb` on `localhost:5432`.
-* **RabbitMQ** (`booking`, `payment`, `notification`, `analytics`): `RABBITMQ_URL=amqp://guest:guest@localhost:5672`
-* **Service URLs:** `FLEET_URL=http://localhost:3001` (Booking & Analytics), plus `BOOKING_URL=http://localhost:3002`, `PAYMENT_URL=http://localhost:3003`, and `NOTIFY_URL=http://localhost:3004` for Analytics.
+- **Database URLs:** `bookingdb`, `paymentdb`, `notificationdb`, or `analyticsdb` on `localhost:5432`.
+- **RabbitMQ** (`booking`, `payment`, `notification`, `analytics`): `RABBITMQ_URL=amqp://guest:guest@localhost:5672`
+- **Service URLs:** `FLEET_URL=http://localhost:3001` (Booking & Analytics), plus `BOOKING_URL=http://localhost:3002`, `PAYMENT_URL=http://localhost:3003`, and `NOTIFY_URL=http://localhost:3004` for Analytics.
 
 ---
 
@@ -202,13 +203,13 @@ Environment variables for other services when running outside Docker:
 
 ## Event Reference
 
-| Routing Key | Payload Fields |
-| :--- | :--- |
-| `booking.created` | `{ bookingId, customerEmail, totalPrice, deposit }` |
-| `booking.confirmed` | `{ bookingId }` |
-| `booking.cancelled` | `{ bookingId }` |
-| `booking.picked_up` | `{ bookingId, customerEmail }` |
-| `booking.returned` | `{ bookingId, customerEmail, deposit, lateFee, lateDays }` |
-| `payment.completed` | `{ paymentId, bookingId, customerEmail, amount }` |
-| `payment.failed` | `{ paymentId, bookingId, customerEmail, amount, reason }` |
-| `payment.refunded` | `{ paymentId, bookingId, customerEmail, refundAmount, reason }` |
+| Routing Key         | Payload Fields                                                  |
+| :------------------ | :-------------------------------------------------------------- |
+| `booking.created`   | `{ bookingId, customerEmail, totalPrice, deposit }`             |
+| `booking.confirmed` | `{ bookingId }`                                                 |
+| `booking.cancelled` | `{ bookingId }`                                                 |
+| `booking.picked_up` | `{ bookingId, customerEmail }`                                  |
+| `booking.returned`  | `{ bookingId, customerEmail, deposit, lateFee, lateDays }`      |
+| `payment.completed` | `{ paymentId, bookingId, customerEmail, amount }`               |
+| `payment.failed`    | `{ paymentId, bookingId, customerEmail, amount, reason }`       |
+| `payment.refunded`  | `{ paymentId, bookingId, customerEmail, refundAmount, reason }` |

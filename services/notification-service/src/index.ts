@@ -15,6 +15,12 @@ app.use(express.json());
 const spec = YAML.parse(fs.readFileSync(path.join(__dirname, "..", "openapi.yaml"), "utf8"));
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(spec));
 
+class HttpError extends Error {
+    constructor(public status: number, message: string) {
+        super(message);
+    }
+}
+
 // Turn an event into a human-readable message.
 // To support a new event, add one line here and bind its routing key in main().
 export function buildMessage(key: string, e: any): string {
@@ -59,7 +65,11 @@ app.get("/notifications", async (req, res) => {
     const params: any[] = [];
     let sql = "SELECT * FROM notifications";
     if (req.query.bookingId) {
-        params.push(Number(req.query.bookingId));
+        const bookingId = Number(req.query.bookingId);
+        if (!Number.isSafeInteger(bookingId) || bookingId <= 0) {
+            throw new HttpError(400, "bookingId must be a positive integer");
+        }
+        params.push(bookingId);
         sql += " WHERE booking_id = $1";
     }
     const { rows } = await pool.query(sql + " ORDER BY id", params);
@@ -76,6 +86,7 @@ app.get("/notifications", async (req, res) => {
 });
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: "Internal server error" });
 });

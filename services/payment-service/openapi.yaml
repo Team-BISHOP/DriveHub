@@ -10,9 +10,10 @@ paths:
     get:
       summary: List payments
       parameters:
-        - { name: bookingId, in: query, schema: { type: integer } }
+        - { name: bookingId, in: query, schema: { type: integer, minimum: 1 } }
       responses:
         "200": { description: List of payments, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Payment" } } } } }
+        "400": { description: Invalid bookingId filter }
   /payments/{id}:
     get:
       summary: Get one payment
@@ -40,7 +41,7 @@ paths:
         "200": { description: Paid, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
         "402": { description: Card declined, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
         "404": { description: Not found }
-        "409": { description: Payment already settled }
+        "409": { description: Payment already settled or changed concurrently }
 components:
   schemas:
     Payment:

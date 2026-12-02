@@ -72,6 +72,7 @@ test("notification listing filters by booking id and maps database columns", asy
             assert.equal(response.status, 200);
             assert.deepEqual(params, [5]);
             assert.deepEqual((await response.json())[0], { id: 1, event: "booking.created", bookingId: 5, recipient: "a@test.com", message: "hello", sentAt: "2026-01-01" });
+            assert.equal((await fetch(`${url}/notifications?bookingId=not-a-number`)).status, 400);
         });
     } finally { pool.query = original; }
 });

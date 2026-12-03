@@ -3,20 +3,26 @@ import swaggerUi from "swagger-ui-express";
 import YAML from "yaml";
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "crypto";
 import { z } from "zod";
+import Stripe from "stripe";
 import { pool, waitForDb } from "./db";
 import { connectBroker, publish, subscribe } from "./events";
 
 let publishEvent = publish;
+let stripeClient: Stripe | null = null;
 export function setPublishForTests(handler: typeof publish): void {
     publishEvent = handler;
+}
+export function setStripeForTests(client: Stripe | null): void {
+    stripeClient = client;
 }
 
 const PORT = Number(process.env.PORT ?? 3003);
 const RABBITMQ_URL = process.env.RABBITMQ_URL ?? "amqp://guest:guest@localhost:5672";
+const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:5173";
 
 export const app = express();
-app.use(express.json());
 
 const spec = YAML.parse(fs.readFileSync(path.join(__dirname, "..", "openapi.yaml"), "utf8"));
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(spec));
@@ -27,7 +33,18 @@ class HttpError extends Error {
     }
 }
 
+function getStripe(): Stripe {
+    if (stripeClient) return stripeClient;
+    const secretKey = process.env.STRIPE_SECRET_KEY;
+    if (!secretKey?.startsWith("sk_test_")) {
+        throw new HttpError(503, "Stripe test mode is not configured");
+    }
+    stripeClient = new Stripe(secretKey);
+    return stripeClient;
+}
+
 const money = (n: number) => Math.round(n * 100) / 100;
+const toCents = (amount: number) => Math.round(amount * 100);
 
 const toPayment = (r: any) => ({
     id: r.id,
@@ -61,21 +78,71 @@ export async function handleBookingEvent(key: string, event: any): Promise<void>
     if (!payment) return;
 
     if (key === "booking.cancelled") {
+        if (payment.stripe_checkout_session_id && ["PENDING", "FAILED"].includes(payment.status)) {
+            const stripe = getStripe();
+            let session = await stripe.checkout.sessions.retrieve(payment.stripe_checkout_session_id);
+            if (session.status === "complete" && session.payment_status === "paid") {
+                await handleCheckoutCompleted(session);
+                await handleBookingEvent(key, event);
+                return;
+            }
+            if (session.status === "open") {
+                try {
+                    session = await stripe.checkout.sessions.expire(payment.stripe_checkout_session_id);
+                } catch (error) {
+                    const latest = await stripe.checkout.sessions.retrieve(payment.stripe_checkout_session_id);
+                    if (latest.status === "complete" && latest.payment_status === "paid") {
+                        await handleCheckoutCompleted(latest);
+                        await handleBookingEvent(key, event);
+                        return;
+                    }
+                    throw error;
+                }
+            }
+        }
+
         if (payment.status === "PAID") {
-            await pool.query("UPDATE payments SET status='REFUNDED', refund_amount=amount, updated_at=now() WHERE id=$1", [payment.id]);
+            if (payment.method === "STRIPE_TEST" && payment.stripe_payment_intent_id) {
+                await getStripe().refunds.create(
+                    { payment_intent: payment.stripe_payment_intent_id, amount: toCents(payment.amount) },
+                    { idempotencyKey: `booking-cancel-refund-${payment.booking_id}` }
+                );
+            }
+            const { rows } = await pool.query(
+                "UPDATE payments SET status='REFUNDED', refund_amount=amount, updated_at=now() WHERE id=$1 AND status='PAID' RETURNING *",
+                [payment.id]
+            );
+            if (!rows[0]) return;
             publishEvent("payment.refunded", {
                 paymentId: payment.id, bookingId: payment.booking_id, customerEmail: payment.customer_email,
                 refundAmount: payment.amount, reason: "Booking cancelled",
             });
         } else if (["PENDING", "FAILED"].includes(payment.status)) {
-            await pool.query("UPDATE payments SET status='CANCELLED', updated_at=now() WHERE id=$1", [payment.id]);
+            const { rows } = await pool.query(
+                "UPDATE payments SET status='CANCELLED', updated_at=now() WHERE id=$1 AND status IN ('PENDING','FAILED') RETURNING *",
+                [payment.id]
+            );
+            if (!rows[0]) {
+                const latest = await pool.query("SELECT * FROM payments WHERE id=$1", [payment.id]);
+                if (latest.rows[0]?.status === "PAID") await handleBookingEvent(key, event);
+            }
         }
         return;
     }
 
     if (key === "booking.returned" && payment.status === "PAID") {
         const refund = Math.max(0, money(payment.deposit - event.lateFee));
-        await pool.query("UPDATE payments SET status='DEPOSIT_RETURNED', refund_amount=$2, updated_at=now() WHERE id=$1", [payment.id, refund]);
+        if (payment.method === "STRIPE_TEST" && payment.stripe_payment_intent_id && refund > 0) {
+            await getStripe().refunds.create(
+                { payment_intent: payment.stripe_payment_intent_id, amount: toCents(refund) },
+                { idempotencyKey: `booking-return-refund-${payment.booking_id}` }
+            );
+        }
+        const { rows } = await pool.query(
+            "UPDATE payments SET status='DEPOSIT_RETURNED', refund_amount=$2, updated_at=now() WHERE id=$1 AND status='PAID' RETURNING *",
+            [payment.id, refund]
+        );
+        if (!rows[0]) return;
         publishEvent("payment.refunded", {
             paymentId: payment.id, bookingId: payment.booking_id, customerEmail: payment.customer_email,
             refundAmount: refund, reason: event.lateFee > 0 ? `Deposit returned minus late fee of ${event.lateFee}` : "Deposit returned",
@@ -85,6 +152,31 @@ export async function handleBookingEvent(key: string, event: any): Promise<void>
 
 // ---------- routes ----------
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "payment-service" }));
+
+app.post("/webhooks/stripe", express.raw({ type: "application/json" }), async (req, res) => {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    if (!webhookSecret) throw new HttpError(503, "Stripe webhook signing secret is not configured");
+    const stripe = getStripe();
+
+    let event: Stripe.Event;
+    try {
+        event = stripe.webhooks.constructEvent(req.body, req.header("stripe-signature") ?? "", webhookSecret);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "Invalid Stripe webhook signature";
+        return res.status(400).json({ error: message });
+    }
+    if (event.livemode) return res.status(400).json({ error: "Live Stripe events are not accepted" });
+
+    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.payment_status === "paid") await handleCheckoutCompleted(session);
+    } else if (event.type === "payment_intent.payment_failed") {
+        await handleCheckoutFailed(event.data.object as Stripe.PaymentIntent);
+    }
+    res.json({ received: true });
+});
+
+app.use(express.json());
 
 app.get("/payments", async (req, res) => {
     const params: any[] = [];
@@ -106,37 +198,159 @@ app.get("/payments/:id", async (req, res) => {
     res.json(toPayment(rows[0]));
 });
 
-// Scenario 2: customer pays (mock gateway)
-// Demo rule: a card number ending in 0000 is declined, anything else is accepted.
-const paySchema = z.object({
-    method: z.enum(["CARD", "CASH"]),
-    cardNumber: z.string().regex(/^\d{12,19}$/, "Card number must be 12 to 19 digits").optional(),
+export async function handleCheckoutCompleted(session: Stripe.Checkout.Session): Promise<void> {
+    if (session.mode !== "payment" || session.payment_status !== "paid") return;
+    if (session.currency !== "usd") throw new Error(`Unexpected Stripe Checkout currency: ${session.currency}`);
+
+    const paymentId = Number(session.metadata?.paymentId);
+    if (!Number.isSafeInteger(paymentId) || paymentId <= 0) throw new Error("Stripe Checkout session has invalid payment metadata");
+
+    const current = await pool.query("SELECT * FROM payments WHERE id = $1", [paymentId]);
+    const payment = current.rows[0];
+    if (!payment || payment.stripe_checkout_session_id !== session.id) return;
+    if (session.amount_total !== toCents(payment.amount)) {
+        throw new Error(`Stripe Checkout total does not match payment ${paymentId}`);
+    }
+
+    const paymentIntentId = typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : session.payment_intent?.id;
+    if (!paymentIntentId) throw new Error(`Stripe Checkout session ${session.id} has no PaymentIntent`);
+
+    const { rows } = await pool.query(
+        `UPDATE payments
+         SET status='PAID', method='STRIPE_TEST', stripe_payment_intent_id=$3, updated_at=now()
+         WHERE id=$1 AND stripe_checkout_session_id=$2 AND status IN ('PENDING','FAILED')
+         RETURNING *`,
+        [paymentId, session.id, paymentIntentId]
+    );
+    const paid = rows[0];
+    if (!paid) return;
+
+    publishEvent("payment.completed", {
+        paymentId: paid.id,
+        bookingId: paid.booking_id,
+        customerEmail: paid.customer_email,
+        amount: paid.amount,
+    });
+}
+
+export async function handleCheckoutFailed(intent: Stripe.PaymentIntent): Promise<void> {
+    const paymentId = Number(intent.metadata?.paymentId);
+    if (!Number.isSafeInteger(paymentId) || paymentId <= 0) return;
+
+    const { rows } = await pool.query(
+        `UPDATE payments
+         SET status='FAILED', method='STRIPE_TEST', stripe_payment_intent_id=$2, updated_at=now()
+         WHERE id=$1 AND status IN ('PENDING','FAILED')
+         RETURNING *`,
+        [paymentId, intent.id]
+    );
+    const failed = rows[0];
+    if (!failed) return;
+
+    publishEvent("payment.failed", {
+        paymentId: failed.id,
+        bookingId: failed.booking_id,
+        customerEmail: failed.customer_email,
+        amount: failed.amount,
+        reason: intent.last_payment_error?.message ?? "Stripe test payment failed",
+    });
+}
+
+app.post("/payments/:id/checkout", async (req, res) => {
+    const id = idParam(req);
+    const stripe = getStripe();
+    const client = await pool.connect();
+
+    try {
+        await client.query("BEGIN");
+        const { rows } = await client.query("SELECT * FROM payments WHERE id = $1 FOR UPDATE", [id]);
+        const payment = rows[0];
+        if (!payment) throw new HttpError(404, "Payment not found");
+        if (!["PENDING", "FAILED"].includes(payment.status)) {
+            throw new HttpError(409, `Payment is already ${payment.status}`);
+        }
+
+        if (payment.stripe_checkout_session_id) {
+            const existing = await stripe.checkout.sessions.retrieve(payment.stripe_checkout_session_id);
+            if (existing.status === "open" && existing.url) {
+                await client.query("COMMIT");
+                return res.json({ checkoutUrl: existing.url });
+            }
+            if (existing.status === "complete") {
+                throw new HttpError(409, "Payment is being confirmed; refresh shortly");
+            }
+        }
+
+        const attempt = Number(payment.stripe_checkout_attempt ?? 0) + 1;
+        const metadata = { paymentId: String(payment.id), bookingId: String(payment.booking_id) };
+        const frontendRoot = new URL("/", FRONTEND_URL).toString();
+        const successUrl = `${frontendRoot}?checkout=success&payment_id=${payment.id}&session_id={CHECKOUT_SESSION_ID}`;
+        const cancelUrl = `${frontendRoot}?checkout=cancelled&payment_id=${payment.id}`;
+
+        const session = await stripe.checkout.sessions.create(
+            {
+                mode: "payment",
+                allowed_payment_method_types: ["card"],
+                customer_email: payment.customer_email,
+                client_reference_id: String(payment.id),
+                metadata,
+                payment_intent_data: { metadata },
+                line_items: [{
+                    quantity: 1,
+                    price_data: {
+                        currency: "usd",
+                        unit_amount: toCents(payment.amount),
+                        product_data: {
+                            name: `DriveHub booking #${payment.booking_id}`,
+                            description: `Rental and refundable deposit (${Number(payment.deposit).toFixed(2)})`,
+                        },
+                    },
+                }],
+                success_url: successUrl.toString(),
+                cancel_url: cancelUrl.toString(),
+            },
+            { idempotencyKey: `drivehub-payment-${payment.id}-checkout-${attempt}` }
+        );
+        if (!session.url) throw new Error("Stripe did not return a Checkout URL");
+
+        await client.query(
+            `UPDATE payments
+             SET stripe_checkout_session_id=$2, stripe_checkout_attempt=$3, updated_at=now()
+             WHERE id=$1`,
+            [id, session.id, attempt]
+        );
+        await client.query("COMMIT");
+        res.status(201).json({ checkoutUrl: session.url });
+    } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+    } finally {
+        client.release();
+    }
 });
 
 app.post("/payments/:id/pay", async (req, res) => {
     const id = idParam(req);
-    const body = paySchema.parse(req.body);
-    if (body.method === "CARD" && !body.cardNumber) throw new HttpError(400, "cardNumber is required for CARD payments");
+    const { method } = z.object({ method: z.literal("CASH") }).parse(req.body);
 
     const { rows } = await pool.query("SELECT * FROM payments WHERE id = $1", [id]);
     const p = rows[0];
     if (!p) throw new HttpError(404, "Payment not found");
     if (!["PENDING", "FAILED"].includes(p.status)) throw new HttpError(409, `Payment is already ${p.status}`);
 
-    const declined = body.method === "CARD" && body.cardNumber?.endsWith("0000") === true;
-    const status = declined ? "FAILED" : "PAID";
     const upd = await pool.query(
-        "UPDATE payments SET status=$2, method=$3, updated_at=now() WHERE id=$1 AND status IN ('PENDING','FAILED') RETURNING *",
-        [id, status, body.method]
+        "UPDATE payments SET status='PAID', method=$2, updated_at=now() WHERE id=$1 AND status IN ('PENDING','FAILED') RETURNING *",
+        [id, method]
     );
     const out = upd.rows[0];
     if (!out) throw new HttpError(409, "Payment status changed; reload and try again");
 
     const base = { paymentId: out.id, bookingId: out.booking_id, customerEmail: out.customer_email, amount: out.amount };
-    if (declined) publishEvent("payment.failed", { ...base, reason: "Card declined" });
-    else publishEvent("payment.completed", base);
+    publishEvent("payment.completed", base);
 
-    res.status(declined ? 402 : 200).json(toPayment(out));
+    res.status(200).json(toPayment(out));
 });
 
 // ---------- error handling ----------
@@ -160,9 +374,18 @@ async function main() {
       refund_amount  NUMERIC(10,2) NOT NULL DEFAULT 0,
       status         TEXT NOT NULL DEFAULT 'PENDING',
       method         TEXT,
+      stripe_checkout_session_id TEXT,
+      stripe_checkout_attempt INT NOT NULL DEFAULT 0,
+      stripe_payment_intent_id TEXT,
       created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
     )`);
+    await pool.query(`
+      ALTER TABLE payments
+        ADD COLUMN IF NOT EXISTS stripe_checkout_session_id TEXT,
+        ADD COLUMN IF NOT EXISTS stripe_checkout_attempt INT NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS stripe_payment_intent_id TEXT
+    `);
 
     await connectBroker(RABBITMQ_URL);
 

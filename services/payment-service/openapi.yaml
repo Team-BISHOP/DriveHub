@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Payment Service
   version: 1.0.0
-  description: Mock payments, deposits and refunds (business scenario 2). A payment request is created automatically when a booking is created.
+  description: Stripe test-mode Checkout, cash-desk payment, deposits and refunds. A payment request is created automatically when a booking is created.
 servers:
   - url: http://localhost:3003
 paths:
@@ -22,9 +22,21 @@ paths:
       responses:
         "200": { description: The payment, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
         "404": { description: Not found }
+  /payments/{id}/checkout:
+    post:
+      summary: Create or reuse a Stripe test-mode Checkout session
+      description: Requires STRIPE_SECRET_KEY beginning with sk_test_. Card data is entered on Stripe-hosted Checkout and is never sent to this service.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "201": { description: Checkout session created, content: { application/json: { schema: { type: object, properties: { checkoutUrl: { type: string, format: uri } } } } } }
+        "200": { description: Existing open Checkout session reused }
+        "404": { description: Payment not found }
+        "409": { description: Payment is already settled or being confirmed }
+        "503": { description: Stripe test mode is not configured }
   /payments/{id}/pay:
     post:
-      summary: Pay a PENDING or FAILED payment (mock gateway, card numbers ending in 0000 are declined)
+      summary: Record a PENDING or FAILED cash-desk payment
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
       requestBody:
@@ -35,13 +47,20 @@ paths:
               type: object
               required: [method]
               properties:
-                method: { type: string, enum: [CARD, CASH] }
-                cardNumber: { type: string, example: "4242424242424242" }
+                method: { type: string, enum: [CASH] }
       responses:
-        "200": { description: Paid, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
-        "402": { description: Card declined, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
+        "200": { description: Cash payment recorded, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
         "404": { description: Not found }
         "409": { description: Payment already settled or changed concurrently }
+        "400": { description: Only CASH is accepted on this endpoint }
+  /webhooks/stripe:
+    post:
+      summary: Receive signed Stripe Checkout and PaymentIntent events
+      description: Configure Stripe CLI to forward test-mode webhooks to this endpoint. Signature verification uses STRIPE_WEBHOOK_SECRET.
+      responses:
+        "200": { description: Webhook accepted }
+        "400": { description: Invalid webhook signature }
+        "503": { description: Stripe webhook signing secret is not configured }
 components:
   schemas:
     Payment:

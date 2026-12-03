@@ -31,7 +31,7 @@ export interface Booking {
   returnedAt: string | null;
 }
 
-export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'DEPOSIT_RETURNED' | 'REFUNDED';
+export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'CANCELLED' | 'DEPOSIT_RETURNED' | 'REFUNDED';
 
 export interface Payment {
   id: number;

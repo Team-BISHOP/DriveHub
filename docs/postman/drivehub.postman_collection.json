@@ -31,6 +31,10 @@
     {
       "key": "paymentId",
       "value": ""
+    },
+    {
+      "key": "checkoutUrl",
+      "value": ""
     }
   ],
   "item": [
@@ -207,7 +211,7 @@
       ]
     },
     {
-      "name": "3. Payment (scenario 2)",
+      "name": "3. Payment (Stripe test Checkout)",
       "item": [
         {
           "name": "Find payment for booking",
@@ -236,28 +240,31 @@
           }
         },
         {
-          "name": "Pay (declined card)",
+          "name": "Create Stripe Checkout session",
+          "description": "Open the saved checkoutUrl in a browser and complete the hosted Stripe test-mode payment. The signed Stripe webhook updates the payment. Do not enter real card details.",
+          "event": [
+            {
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.collectionVariables.set(\"checkoutUrl\", pm.response.json().checkoutUrl);"
+                  ]
+                }
+            }
+          ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
             "url": {
-              "raw": "{{payment}}/payments/{{paymentId}}/pay"
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"CARD\",\n  \"cardNumber\": \"4000000000000000\"\n}"
+                "raw": "{{payment}}/payments/{{paymentId}}/checkout"
             }
           }
         },
         {
-          "name": "Pay (accepted card)",
+          "name": "Get payment status (after Checkout)",
+          "description": "Run after completing hosted Checkout and the webhook has been forwarded. Repeat until status is PAID.",
           "request": {
-            "method": "POST",
+            "method": "GET",
             "header": [
               {
                 "key": "Content-Type",
@@ -265,11 +272,27 @@
               }
             ],
             "url": {
-              "raw": "{{payment}}/payments/{{paymentId}}/pay"
+                "raw": "{{payment}}/payments/{{paymentId}}"
+            }
+          }
+        },
+        {
+          "name": "Record cash payment (offline counter alternative)",
+          "description": "Optional alternative to Stripe Checkout; do not run after paying the Stripe session.",
+          "request": {
+            "method": "POST",
+            "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+            ],
+            "url": {
+                "raw": "{{payment}}/payments/{{paymentId}}/pay"
             },
             "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"CARD\",\n  \"cardNumber\": \"4242424242424242\"\n}"
+                "mode": "raw",
+                "raw": "{\n  \"method\": \"CASH\"\n}"
             }
           }
         }

@@ -100,26 +100,14 @@ check(
   pay && pay.status === "PENDING" && pay.amount === 144,
   JSON.stringify(pay),
 );
-const declined = await call("POST", `${PAYMENT}/payments/${pay.id}/pay`, {
-  method: "CARD",
-  cardNumber: "4000000000000000",
-});
-check(
-  "payment: card ending 0000 declined (402)",
-  declined.status === 402 && declined.body.status === "FAILED",
-);
 const paid = await call("POST", `${PAYMENT}/payments/${pay.id}/pay`, {
-  method: "CARD",
-  cardNumber: "4242424242424242",
+  method: "CASH",
 });
 check(
-  "payment: retry succeeds",
+  "payment: cash-desk payment succeeds",
   paid.status === 200 && paid.body.status === "PAID",
 );
-const again = await call("POST", `${PAYMENT}/payments/${pay.id}/pay`, {
-  method: "CARD",
-  cardNumber: "4242424242424242",
-});
+const again = await call("POST", `${PAYMENT}/payments/${pay.id}/pay`, { method: "CASH" });
 check("payment: cannot pay twice (409)", again.status === 409);
 
 const confirmed = await waitFor(async () => {

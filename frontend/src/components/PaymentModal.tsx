@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, CreditCard, Banknote, ShieldAlert, CheckCircle2, Lock, ArrowRight } from 'lucide-react';
+import { X, CreditCard, Banknote, ShieldAlert, CheckCircle2, ArrowRight, ShieldCheck } from 'lucide-react';
 import type { Payment } from '../types';
 import { paymentApi } from '../api/client';
 
@@ -10,27 +10,26 @@ interface PaymentModalProps {
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, onSuccess }) => {
-  if (!payment) return null;
-
   const [method, setMethod] = useState<'CARD' | 'CASH'>('CARD');
-  const [cardNumber, setCardNumber] = useState('4242 4242 4242 4242');
-  const [expiry, setExpiry] = useState('12/28');
-  const [cvc, setCvc] = useState('888');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  const handlePay = async (e: React.FormEvent) => {
+  if (!payment) return null;
+
+  const handlePay = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
 
     try {
-      const cleanCard = cardNumber.replace(/\s+/g, '');
-      await paymentApi.processPayment(payment.id, {
-        method,
-        cardNumber: method === 'CARD' ? cleanCard : undefined,
-      });
+      if (method === 'CARD') {
+        const { checkoutUrl } = await paymentApi.createCheckoutSession(payment.id);
+        window.location.assign(checkoutUrl);
+        return;
+      }
+
+      await paymentApi.processCashPayment(payment.id);
       setSuccess(true);
       setTimeout(() => {
         onSuccess();
@@ -66,7 +65,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, on
             </div>
             <h4 className="text-sm font-bold uppercase text-slate-950">Payment Processed Successfully</h4>
             <p className="text-xs text-slate-600">
-              Reservation CONFIRMED. Event <code className="bg-slate-100 px-1 border border-slate-300 text-slate-800 font-bold">payment.completed</code> published.
+              Cash payment recorded. Booking confirmation will follow.
             </p>
           </div>
         ) : (
@@ -117,48 +116,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, on
             </div>
 
             {method === 'CARD' ? (
-              <div className="space-y-3 font-mono">
-                {/* Demo rule notification */}
-                <div className="p-3 bg-amber-50 border border-amber-300 text-[11px] text-amber-950 leading-relaxed">
-                  <span className="font-bold uppercase">[DEMO RULE]:</span> Cards ending in <code className="font-mono bg-amber-200/80 px-1 py-0.5 border border-amber-400 font-bold">0000</code> decline (402). Any other card succeeds.
+              <div className="p-4 bg-blue-50 border border-blue-200 text-xs text-blue-950 font-mono space-y-2">
+                <div className="flex items-center gap-2 font-bold uppercase">
+                  <ShieldCheck className="w-4 h-4" /> Secure Stripe test checkout
                 </div>
-
-                <div>
-                  <label className="block text-xs font-mono font-bold uppercase text-slate-700 mb-1">Card Number</label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      required
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                      placeholder="4242 4242 4242 4242"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 focus:outline-hidden focus:border-slate-950 font-mono"
-                    />
-                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-mono font-bold uppercase text-slate-700 mb-1">Expires (MM/YY)</label>
-                    <input
-                      type="text"
-                      value={expiry}
-                      onChange={(e) => setExpiry(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 focus:outline-hidden focus:border-slate-950 font-mono text-center"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-mono font-bold uppercase text-slate-700 mb-1">Security Code (CVC)</label>
-                    <input
-                      type="password"
-                      value={cvc}
-                      maxLength={4}
-                      onChange={(e) => setCvc(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 focus:outline-hidden focus:border-slate-950 font-mono text-center"
-                    />
-                  </div>
-                </div>
+                <p>Card details are entered on Stripe's hosted sandbox page. DriveHub never receives or stores your card number, expiry, or CVC.</p>
+                <p className="text-blue-800">Use Stripe test-mode details only. No real payment is made.</p>
               </div>
             ) : (
               <div className="p-4 bg-slate-50 border border-slate-300 text-xs text-slate-700 font-mono">
@@ -180,7 +143,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, on
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-bold uppercase font-mono tracking-wider text-white bg-slate-950 border border-slate-950 hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-2 cursor-pointer"
               >
-                {submitting ? 'Processing...' : `Pay $${payment.amount.toFixed(2)}`}
+                {submitting ? 'Preparing checkout...' : method === 'CARD' ? 'Continue to Stripe' : `Record $${payment.amount.toFixed(2)} Cash`}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

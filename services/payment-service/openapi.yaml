@@ -34,6 +34,26 @@ paths:
         "404": { description: Payment not found }
         "409": { description: Payment is already settled or being confirmed }
         "503": { description: Stripe test mode is not configured }
+  /payments/{id}/checkout/confirm:
+    post:
+      summary: Verify and confirm a Stripe Checkout session directly with Stripe
+      description: Fetches the Checkout session using STRIPE_SECRET_KEY and settles the payment idempotently when paid, without requiring local webhook forwarding.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId: { type: string }
+      responses:
+        "200": { description: Current or confirmed payment, content: { application/json: { schema: { $ref: "#/components/schemas/Payment" } } } }
+        "400": { description: Live Stripe sessions are not accepted }
+        "404": { description: Payment not found }
+        "409": { description: Session does not match payment or payment cannot be confirmed }
+        "503": { description: Stripe test mode is not configured }
   /payments/{id}/pay:
     post:
       summary: Record a PENDING or FAILED cash-desk payment

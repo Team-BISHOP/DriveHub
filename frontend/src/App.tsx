@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Header, type TabType } from './components/Header';
 import { VehiclesTab } from './components/VehiclesTab';
 import { ReservationsTab } from './components/ReservationsTab';
@@ -14,6 +14,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabType>('vehicles');
   const [refreshing, setRefreshing] = useState(false);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+  const checkoutHandledRef = useRef(false);
 
   // System states (5 Microservices)
   const [health, setHealth] = useState<ServiceHealth>({
@@ -91,19 +92,52 @@ export function App() {
   }, [loadData]);
 
   useEffect(() => {
+    if (checkoutHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const checkout = params.get('checkout');
     if (checkout !== 'success' && checkout !== 'cancelled') return;
 
-    const paymentId = params.get('payment_id');
+    checkoutHandledRef.current = true;
+    const paymentIdParam = params.get('payment_id');
+    const sessionId = params.get('session_id') || undefined;
+    const paymentId = paymentIdParam ? Number(paymentIdParam) : NaN;
+
     setActiveTab('reservations');
-    setCheckoutNotice(
-      checkout === 'success'
-        ? `Stripe Checkout completed${paymentId ? ` for payment #${paymentId}` : ''}. DriveHub will mark it paid after the signed webhook is processed.`
-        : 'Stripe Checkout was cancelled. No payment was completed.',
-    );
     window.history.replaceState({}, '', `${window.location.pathname}${window.location.hash}`);
-  }, []);
+
+    if (checkout === 'cancelled') {
+      setCheckoutNotice('Stripe Checkout was cancelled. No payment was completed.');
+      return;
+    }
+
+    if (!Number.isInteger(paymentId) || paymentId <= 0) {
+      setCheckoutNotice('Stripe Checkout completed. Click Refresh status to verify your booking.');
+      void loadData();
+      return;
+    }
+
+    setCheckoutNotice(`Verifying Stripe Checkout for payment #${paymentId}...`);
+    void (async () => {
+      try {
+        const confirmed = await paymentApi.confirmCheckoutSession(paymentId, sessionId);
+        if (confirmed.status === 'PAID') {
+          setCheckoutNotice(`Payment #${confirmed.id} confirmed via Stripe. Booking status updated.`);
+        } else {
+          setCheckoutNotice(
+            `Stripe Checkout returned for payment #${confirmed.id} (status: ${confirmed.status}). Click Refresh status shortly.`,
+          );
+        }
+        await loadData();
+        window.setTimeout(() => {
+          void loadData();
+        }, 600);
+      } catch (err: any) {
+        setCheckoutNotice(
+          `Stripe Checkout completed for payment #${paymentId}, but verification failed: ${err?.message || 'Unknown error'}. Click Refresh status to retry.`,
+        );
+      }
+    })();
+  }, [loadData]);
 
   const handleBookingSuccess = (_bookingId: number) => {
     setActiveTab('reservations');

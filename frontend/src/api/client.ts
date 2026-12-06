@@ -213,6 +213,15 @@ export const paymentApi = {
     return handleResponse<{ checkoutUrl: string }>(res);
   },
 
+  confirmCheckoutSession: async (paymentId: number, sessionId?: string): Promise<Payment> => {
+    const res = await fetch(`/api/payment/payments/${paymentId}/checkout/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sessionId ? { sessionId } : {}),
+    });
+    return handleResponse<Payment>(res);
+  },
+
   processCashPayment: async (paymentId: number): Promise<Payment> => {
     const res = await fetch(`/api/payment/payments/${paymentId}/pay`, {
       method: 'POST',

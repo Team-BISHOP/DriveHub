@@ -152,6 +152,152 @@ test("Stripe checkout reuses an existing open session", async () => {
     } finally { pool.connect = originalConnect; service.setStripeForTests(null); }
 });
 
+test("Stripe checkout reconciles an already-paid completed session instead of sticking in pending", async () => {
+    const originalConnect = pool.connect;
+    const originalQuery = pool.query;
+    const events = [];
+    let released = false;
+    let rolledBack = false;
+    const stripe = {
+        checkout: {
+            sessions: {
+                retrieve: async () => ({
+                    id: "cs_test_done",
+                    status: "complete",
+                    payment_status: "paid",
+                    livemode: false,
+                    mode: "payment",
+                    currency: "usd",
+                    amount_total: 12000,
+                    payment_intent: "pi_test_done",
+                    metadata: { paymentId: "1", bookingId: "7" },
+                }),
+            },
+        },
+    };
+    service.setStripeForTests(stripe);
+    service.setPublishForTests((key, payload) => events.push({ key, payload }));
+    pool.connect = async () => ({
+        query: async (sql) => {
+            if (sql === "ROLLBACK") rolledBack = true;
+            if (sql.includes("SELECT * FROM payments")) {
+                return { rows: [payment({ stripe_checkout_session_id: "cs_test_done", stripe_checkout_attempt: 1 })] };
+            }
+            return { rows: [], rowCount: 1 };
+        },
+        release: () => { released = true; },
+    });
+    pool.query = async (sql) => sql.startsWith("SELECT")
+        ? { rows: [payment({ stripe_checkout_session_id: "cs_test_done" })] }
+        : { rows: [payment({ status: "PAID", method: "STRIPE_TEST", stripe_checkout_session_id: "cs_test_done", stripe_payment_intent_id: "pi_test_done" })] };
+    try {
+        await withServer(async (url) => {
+            const response = await fetch(`${url}/payments/1/checkout`, { method: "POST" });
+            assert.equal(response.status, 409);
+            assert.match((await response.json()).error, /already PAID/);
+            assert.equal(rolledBack, true);
+            assert.equal(released, true);
+            assert.deepEqual(events.map((e) => e.key), ["payment.completed"]);
+        });
+    } finally {
+        pool.connect = originalConnect;
+        pool.query = originalQuery;
+        service.setStripeForTests(null);
+        service.setPublishForTests(() => {});
+    }
+});
+
+test("Stripe checkout confirm verifies paid session directly and is idempotent", async () => {
+    const originalQuery = pool.query;
+    const events = [];
+    let saved = payment({ stripe_checkout_session_id: "cs_test_confirm" });
+    let retrieveCalls = 0;
+    const stripe = {
+        checkout: {
+            sessions: {
+                retrieve: async (sessionId) => {
+                    retrieveCalls++;
+                    assert.equal(sessionId, "cs_test_confirm");
+                    return {
+                        id: "cs_test_confirm",
+                        status: "complete",
+                        payment_status: "paid",
+                        livemode: false,
+                        mode: "payment",
+                        currency: "usd",
+                        amount_total: 12000,
+                        payment_intent: "pi_test_confirm",
+                        metadata: { paymentId: "1", bookingId: "7" },
+                    };
+                },
+            },
+        },
+    };
+    service.setStripeForTests(stripe);
+    service.setPublishForTests((key, payload) => events.push({ key, payload }));
+    pool.query = async (sql) => {
+        if (sql.startsWith("SELECT")) return { rows: [saved] };
+        saved = payment({
+            status: "PAID",
+            method: "STRIPE_TEST",
+            stripe_checkout_session_id: "cs_test_confirm",
+            stripe_payment_intent_id: "pi_test_confirm",
+        });
+        return { rows: [saved] };
+    };
+    try {
+        await withServer(async (url) => {
+            const first = await fetch(`${url}/payments/1/checkout/confirm`, request({ sessionId: "cs_test_confirm" }));
+            assert.equal(first.status, 200);
+            assert.equal((await first.json()).status, "PAID");
+            assert.equal(events.length, 1);
+            assert.equal(events[0].key, "payment.completed");
+
+            const second = await fetch(`${url}/payments/1/checkout/confirm`, request({ sessionId: "cs_test_confirm" }));
+            assert.equal(second.status, 200);
+            assert.equal((await second.json()).status, "PAID");
+            assert.equal(events.length, 1);
+            assert.equal(retrieveCalls, 1);
+        });
+    } finally {
+        pool.query = originalQuery;
+        service.setStripeForTests(null);
+        service.setPublishForTests(() => {});
+    }
+});
+
+test("Stripe checkout confirm rejects mismatched session and leaves open session pending", async () => {
+    const originalQuery = pool.query;
+    const stripe = {
+        checkout: {
+            sessions: {
+                retrieve: async () => ({
+                    id: "cs_test_open",
+                    status: "open",
+                    payment_status: "unpaid",
+                    livemode: false,
+                    metadata: { paymentId: "1" },
+                }),
+            },
+        },
+    };
+    service.setStripeForTests(stripe);
+    pool.query = async () => ({ rows: [payment({ stripe_checkout_session_id: "cs_test_open" })] });
+    try {
+        await withServer(async (url) => {
+            const mismatch = await fetch(`${url}/payments/1/checkout/confirm`, request({ sessionId: "cs_test_other" }));
+            assert.equal(mismatch.status, 409);
+
+            const stillOpen = await fetch(`${url}/payments/1/checkout/confirm`, request({ sessionId: "cs_test_open" }));
+            assert.equal(stillOpen.status, 200);
+            assert.equal((await stillOpen.json()).status, "PENDING");
+        });
+    } finally {
+        pool.query = originalQuery;
+        service.setStripeForTests(null);
+    }
+});
+
 test("Stripe Checkout is disabled unless a test-mode secret key is configured", async () => {
     const previous = process.env.STRIPE_SECRET_KEY;
     delete process.env.STRIPE_SECRET_KEY;

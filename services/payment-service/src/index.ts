@@ -282,7 +282,12 @@ app.post("/payments/:id/checkout", async (req, res) => {
                 return res.json({ checkoutUrl: existing.url });
             }
             if (existing.status === "complete") {
-                throw new HttpError(409, "Payment is being confirmed; refresh shortly");
+                await client.query("ROLLBACK");
+                if (existing.payment_status === "paid" && !existing.livemode) {
+                    await handleCheckoutCompleted(existing);
+                    return res.status(409).json({ error: "Payment is already PAID on Stripe; refresh to view updated status" });
+                }
+                return res.status(409).json({ error: "Payment is being confirmed; refresh shortly" });
             }
         }
 
@@ -332,6 +337,47 @@ app.post("/payments/:id/checkout", async (req, res) => {
     } finally {
         client.release();
     }
+});
+
+app.post("/payments/:id/checkout/confirm", async (req, res) => {
+    const id = idParam(req);
+    const { sessionId } = z.object({ sessionId: z.string().min(1).optional() }).parse(req.body ?? {});
+
+    const { rows } = await pool.query("SELECT * FROM payments WHERE id = $1", [id]);
+    const payment = rows[0];
+    if (!payment) throw new HttpError(404, "Payment not found");
+
+    if (["PAID", "REFUNDED", "DEPOSIT_RETURNED"].includes(payment.status)) {
+        if (sessionId && payment.stripe_checkout_session_id && payment.stripe_checkout_session_id !== sessionId) {
+            throw new HttpError(409, "Checkout session does not match this payment");
+        }
+        return res.json(toPayment(payment));
+    }
+    if (!["PENDING", "FAILED"].includes(payment.status)) {
+        throw new HttpError(409, `Payment is ${payment.status}`);
+    }
+
+    const targetSessionId = sessionId ?? payment.stripe_checkout_session_id;
+    if (!targetSessionId) {
+        throw new HttpError(409, "No Stripe Checkout session exists for this payment");
+    }
+    if (payment.stripe_checkout_session_id && payment.stripe_checkout_session_id !== targetSessionId) {
+        throw new HttpError(409, "Checkout session does not match the latest payment attempt");
+    }
+
+    const session = await getStripe().checkout.sessions.retrieve(targetSessionId);
+    if (session.livemode) throw new HttpError(400, "Live Stripe events are not accepted");
+    if (Number(session.metadata?.paymentId) !== payment.id) {
+        throw new HttpError(409, "Checkout session does not belong to this payment");
+    }
+
+    if (session.status === "complete" && session.payment_status === "paid") {
+        await handleCheckoutCompleted(session);
+        const latest = await pool.query("SELECT * FROM payments WHERE id = $1", [id]);
+        return res.json(toPayment(latest.rows[0] ?? payment));
+    }
+
+    res.json(toPayment(payment));
 });
 
 app.post("/payments/:id/pay", async (req, res) => {

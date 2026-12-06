@@ -71,7 +71,7 @@ Optional `.env` overrides supported by `docker-compose.yml` (see `.env.example`)
 
 #### Configure Stripe sandbox Checkout
 
-The card option requires **both** a Stripe test secret key and a webhook signing secret. If either is missing, use Cash Desk or complete these steps:
+The card option requires a Stripe test secret key (`sk_test_...`). Local webhook forwarding (`whsec_...`) is **optional**: DriveHub verifies the Checkout Session directly with Stripe when the customer returns, and also accepts signed webhooks when configured. If `STRIPE_SECRET_KEY` is missing, use Cash Desk or complete these steps:
 
 1. If the project-root `.env` does not exist, create it from the example:
    ```bash
@@ -82,24 +82,22 @@ The card option requires **both** a Stripe test secret key and a webhook signing
    STRIPE_SECRET_KEY=sk_test_your_test_secret
    ```
    Never use a live (`sk_live_...`) key. Do not paste secrets into the frontend or commit `.env`.
-3. Install and authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli). Start webhook forwarding in a separate terminal:
+3. **(Optional — only if testing webhooks locally):** Install and authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli), start webhook forwarding in a separate terminal, and copy its `whsec_...` signing secret into `.env`:
    ```bash
    stripe login
    stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.payment_failed --forward-to http://localhost:3003/webhooks/stripe
    ```
-4. Copy the listener's `whsec_...` signing secret into the same `.env`:
    ```dotenv
    STRIPE_WEBHOOK_SECRET=whsec_your_listener_secret
    ```
-   Keep the listener running. This signing secret is different from the `sk_test_...` API key.
-5. Start or recreate Payment so Docker loads the new environment values:
+4. Start or recreate Payment so Docker loads the new environment values:
    ```bash
    docker compose up -d --build --force-recreate payment-service
    ```
    If the rest of the system is not running yet, start it with `docker compose up -d --build`.
-6. In Reservations & Payments, select **Credit Card** and continue to Stripe's hosted test page. Complete checkout with Stripe's documented test values. The signed webhook confirms payment; the browser redirect alone does not. Refresh the booking if the event takes a moment.
+5. In Reservations & Payments, select **Credit Card** and continue to Stripe's hosted test page. Complete checkout with Stripe's documented test values. Upon redirect back to DriveHub, the frontend calls `POST /payments/:id/checkout/confirm` to verify the session with Stripe and mark the booking paid (and webhooks, if active, settle idempotently in the background).
 
-If you see **“Stripe Checkout is unavailable”**, check that `STRIPE_SECRET_KEY` in the project-root `.env` starts with `sk_test_`, then recreate `payment-service` with the command above. If Checkout opens but the payment remains pending, check that `STRIPE_WEBHOOK_SECRET` matches the currently running Stripe CLI listener and keep that listener running.
+If you see **“Stripe Checkout is unavailable”**, check that `STRIPE_SECRET_KEY` in the project-root `.env` starts with `sk_test_`, then recreate `payment-service` with the command above. If you are running Stripe CLI webhook forwarding and webhooks return `400`, check that `STRIPE_WEBHOOK_SECRET` matches the currently running `stripe listen` session.
 
 The app does not collect, transmit, log, or store card number, expiry, or CVC. Use Stripe's test-mode payment details only; no real charge is made. If Stripe keys/webhook forwarding are not configured, the cash-desk payment path remains available, while card Checkout reports that test mode is unavailable.
 

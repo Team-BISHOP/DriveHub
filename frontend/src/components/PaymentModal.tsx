@@ -35,7 +35,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, on
         onSuccess();
       }, 1200);
     } catch (err: any) {
-      setError(err.message || 'Payment processing failed.');
+      const msg = err.message || 'Payment processing failed.';
+      if (method === 'CARD' && msg.includes('already PAID')) {
+        setSuccess(true);
+        setTimeout(() => {
+          onSuccess();
+        }, 1200);
+        return;
+      }
+      setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -65,7 +73,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ payment, onClose, on
             </div>
             <h4 className="text-sm font-bold uppercase text-slate-950">Payment Processed Successfully</h4>
             <p className="text-xs text-slate-600">
-              Cash payment recorded. Booking confirmation will follow.
+              {method === 'CARD'
+                ? 'Stripe payment confirmed. Booking confirmation will follow.'
+                : 'Cash payment recorded. Booking confirmation will follow.'}
             </p>
           </div>
         ) : (

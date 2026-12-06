@@ -2,11 +2,11 @@
 
 DriveHub is a vehicle rental management platform built with a microservices backend and a React web application. It covers the full rental workflow from listing vehicles and checking availability to processing bookings, deposits, pickups, returns, late fees, and live analytics.
 
-The system is split into five independent Node.js services backed by isolated PostgreSQL databases and connected through REST APIs and RabbitMQ events. Customers can browse vehicles, make reservations, and pay through Stripe-hosted test Checkout, while fleet staff can manage inventory, handle counter pickups and returns, and monitor system events and revenue.
+The system is split into five independent Node.js services backed by isolated PostgreSQL databases and connected through REST APIs and RabbitMQ events. Customers can browse vehicles, make reservations, and test the card-payment flow, while fleet staff can manage inventory, handle counter pickups and returns, and monitor system events and revenue.
 
 **Course:** ITS4243 Microservices and Cloud Computing - Assignment 01
 
-For the full service architecture, code walkthrough, Stripe sandbox flow, and presentation/viva preparation, see the [Markdown guide](docs/backend-architecture-and-viva.md) or the [Word guide](docs/DriveHub_Backend_Guide.docx).
+For the full service architecture, code walkthrough, payment test flow, and presentation/viva preparation, see the [Markdown guide](docs/backend-architecture-and-viva.md) or the [Word guide](docs/DriveHub_Backend_Guide.docx).
 
 ## Team
 
@@ -45,7 +45,7 @@ Booking ----------> Fleet
 ### Tech Stack
 
 - **Backend:** Node.js 22, TypeScript, Express 5, Zod, Multer, Swagger UI
-- **Sandbox payments:** Stripe Checkout in test mode; card details stay on Stripe-hosted pages
+- **Payment testing:** Browser-only card format checks and simulated payment status; no real charge
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
 - **Data & Messaging:** PostgreSQL 16 (`postgres:16-alpine`), RabbitMQ (`rabbitmq:3-management-alpine`)
 - **Infrastructure:** Docker Compose, GitHub Actions CI
@@ -66,23 +66,12 @@ Optional `.env` overrides supported by `docker-compose.yml` (see `.env.example`)
 
 - `POSTGRES_USER` (default: `postgres`), `POSTGRES_PASSWORD` (default: `postgres`)
 - `RABBITMQ_USER` (default: `guest`), `RABBITMQ_PASSWORD` (default: `guest`)
-- `STRIPE_SECRET_KEY` (`sk_test_...` only) and `STRIPE_WEBHOOK_SECRET` (`whsec_...`) for card Checkout
-- `FRONTEND_URL` (default: `http://localhost:5173`)
 
-#### Configure Stripe sandbox Checkout
+#### Test-mode card payment
 
-1. Create/use a Stripe account and use **test mode**. Copy its test secret key (`sk_test_...`) into `.env` as `STRIPE_SECRET_KEY`. Never use or commit a live (`sk_live_...`) key.
-2. Install and authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli), then run:
-   ```bash
-   stripe listen --forward-to localhost:3003/webhooks/stripe
-   ```
-3. Copy the signing secret printed by the CLI (`whsec_...`) into `.env` as `STRIPE_WEBHOOK_SECRET`, then start/restart the stack:
-   ```bash
-   docker compose up --build
-   ```
-4. Choose **Credit Card** in Reservations. DriveHub creates a Stripe Checkout Session and redirects to Stripe's hosted test page. Complete payment there using Stripe's documented test payment details. Stripe CLI forwards the signed webhook; only then does Payment mark the record `PAID` and emit `payment.completed`.
+Choose **Credit Card** in Reservations and enter fictitious values that pass the basic card-number, expiry, and CVC checks. The browser validates the fields, clears them, and sends only a `CARD_DEMO` method to the payment service. The service records a successful test payment and emits `payment.completed`; it does not authorize or charge a card.
 
-The app does not collect, transmit, log, or store card number, expiry, or CVC. Use Stripe's test-mode payment details only; no real charge is made. If Stripe keys/webhook forwarding are not configured, the cash-desk payment path remains available, while card Checkout reports that test mode is unavailable.
+**This is test mode only. Never enter real card details.** The payment API rejects requests containing card fields.
 
 Useful Docker commands:
 
@@ -108,7 +97,7 @@ Open `http://localhost:5173` in your browser. Vite proxies `/api/fleet`, `/api/b
 The web app includes a live health bar for all five services and six tabs:
 
 - **Explore Vehicles:** Browse available vehicles with photos, search by make/model/plate, filter by category, seed sample vehicles, and create bookings.
-- **Reservations & Payments:** Track bookings, pay pending invoices through hosted Stripe test Checkout or record a cash-desk payment, view printable invoices, and cancel bookings.
+- **Reservations & Payments:** Track bookings, test a card payment or record a cash-desk payment, view printable invoices, and cancel bookings.
 - **Rental Counter Desk:** Handle vehicle pickups and returns with automatic late-fee calculation.
 - **Fleet Inventory:** Register vehicles with image upload (JPEG/PNG/WEBP/GIF up to 5MB) or image URL, edit details, delete vehicles, and switch status (`AVAILABLE`, `MAINTENANCE`, `RETIRED`).
 - **Live Event Stream:** View notification logs triggered by booking and payment events.
@@ -126,7 +115,6 @@ The web app includes a live health bar for all five services and six tabs:
   - Notification: `http://localhost:3004/docs`
   - Analytics: `http://localhost:3005/docs`
 - **RabbitMQ Management UI:** `http://localhost:15672` (default credentials: `guest` / `guest`)
-- **Stripe test webhook:** `http://localhost:3003/webhooks/stripe` (forward locally with Stripe CLI)
 - **Postman Collection:** Import `docs/postman/drivehub.postman_collection.json` and run folders sequentially.
 
 ---
@@ -138,7 +126,7 @@ The web app includes a live health bar for all five services and six tabs:
 1. **Fleet Setup:** Vendors add vehicles in `fleet-service` (`POST /vehicles`), optionally uploading a photo via `POST /vehicles/upload` or providing an `imageUrl`.
 2. **Create Booking:** `POST /bookings` checks vehicle status with `fleet-service`, prevents overlapping date ranges using a PostgreSQL advisory lock, creates a `PENDING` booking, and emits `booking.created`.
 3. **Generate Payment:** `payment-service` consumes `booking.created` and creates a payment request (`rental price + 20% refundable deposit`).
-4. **Process Payment:** Card payments create a Stripe test-mode Checkout Session with `POST /payments/{id}/checkout`. The browser redirects to Stripe-hosted Checkout; the signed webhook confirms success and emits `payment.completed`. No card data reaches DriveHub. For an offline counter transaction, `POST /payments/{id}/pay` records `CASH`.
+4. **Process Payment:** The browser locally checks test card fields, clears them, and calls `POST /payments/{id}/pay` with `{ "method": "CARD_DEMO" }`. This records a paid test transaction and emits `payment.completed`, but does not charge a card. For an offline counter transaction, the same endpoint records `{ "method": "CASH" }`.
 5. **Confirm & Pickup:** `booking-service` marks the booking `CONFIRMED`. Pickup is allowed only for confirmed bookings.
 6. **Vehicle Return:** Returns calculate late fees at **1.5x the daily rate** per late day, and `payment-service` refunds the deposit minus any late fee.
 7. **Cancellation:** Cancelling a paid booking triggers a full refund.
@@ -163,7 +151,7 @@ The web app includes a live health bar for all five services and six tabs:
   cd services/fleet-service && npm run typecheck
   cd frontend && npm run build
   ```
-- **Stripe Checkout demo:** Configure test keys and webhook forwarding using the steps above. The automated E2E smoke test uses the cash-desk path so it does not require Stripe credentials or public network access.
+- **Card payment test:** No payment provider, credentials, or network access are required. The automated E2E smoke test uses the cash-desk path.
 
 ---
 
@@ -188,7 +176,6 @@ Environment variables for other services when running outside Docker:
 
 - **Database URLs:** `bookingdb`, `paymentdb`, `notificationdb`, or `analyticsdb` on `localhost:5432`.
 - **RabbitMQ** (`booking`, `payment`, `notification`, `analytics`): `RABBITMQ_URL=amqp://guest:guest@localhost:5672`
-- **Payment service Stripe config:** `STRIPE_SECRET_KEY=sk_test_...`, `STRIPE_WEBHOOK_SECRET=whsec_...`, `FRONTEND_URL=http://localhost:5173`
 - **Service URLs:** `FLEET_URL=http://localhost:3001` (Booking & Analytics), plus `BOOKING_URL=http://localhost:3002`, `PAYMENT_URL=http://localhost:3003`, and `NOTIFY_URL=http://localhost:3004` for Analytics.
 
 ---

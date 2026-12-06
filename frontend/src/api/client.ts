@@ -206,18 +206,20 @@ export const paymentApi = {
     return handleResponse<Payment>(res);
   },
 
-  createCheckoutSession: async (paymentId: number): Promise<{ checkoutUrl: string }> => {
-    const res = await fetch(`/api/payment/payments/${paymentId}/checkout`, {
-      method: 'POST',
-    });
-    return handleResponse<{ checkoutUrl: string }>(res);
-  },
-
   processCashPayment: async (paymentId: number): Promise<Payment> => {
     const res = await fetch(`/api/payment/payments/${paymentId}/pay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: 'CASH' }),
+    });
+    return handleResponse<Payment>(res);
+  },
+
+  processDemoCardPayment: async (paymentId: number): Promise<Payment> => {
+    const res = await fetch(`/api/payment/payments/${paymentId}/pay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'CARD_DEMO' }),
     });
     return handleResponse<Payment>(res);
   },

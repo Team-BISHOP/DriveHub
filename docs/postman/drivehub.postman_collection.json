@@ -211,7 +211,7 @@
       ]
     },
     {
-      "name": "3. Payment (Stripe test Checkout)",
+      "name": "3. Payment (demo card or cash)",
       "item": [
         {
           "name": "Find payment for booking",
@@ -240,29 +240,28 @@
           }
         },
         {
-          "name": "Create Stripe Checkout session",
-          "description": "Open the saved checkoutUrl in a browser and complete the hosted Stripe test-mode payment. The signed Stripe webhook updates the payment. Do not enter real card details.",
-          "event": [
-            {
-                "listen": "test",
-                "script": {
-                  "type": "text/javascript",
-                  "exec": [
-                    "pm.collectionVariables.set(\"checkoutUrl\", pm.response.json().checkoutUrl);"
-                  ]
-                }
-            }
-          ],
+          "name": "Simulate demo card payment",
+          "description": "Demo only: marks the payment paid without processing or charging a card. Do not include card details in this request.",
           "request": {
             "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-                "raw": "{{payment}}/payments/{{paymentId}}/checkout"
+              "raw": "{{payment}}/payments/{{paymentId}}/pay"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"CARD_DEMO\"\n}"
             }
           }
         },
         {
-          "name": "Get payment status (after Checkout)",
-          "description": "Run after completing hosted Checkout and the webhook has been forwarded. Repeat until status is PAID.",
+          "name": "Get payment status",
+          "description": "Run after the demo card payment; the status should be PAID.",
           "request": {
             "method": "GET",
             "header": [
@@ -278,7 +277,7 @@
         },
         {
           "name": "Record cash payment (offline counter alternative)",
-          "description": "Optional alternative to Stripe Checkout; do not run after paying the Stripe session.",
+          "description": "Optional alternative to the demo card payment; do not run after recording a payment.",
           "request": {
             "method": "POST",
             "header": [

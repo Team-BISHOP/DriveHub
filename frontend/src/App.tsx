@@ -13,7 +13,6 @@ import logoImg from './assets/logo.png';
 export function App() {
   const [activeTab, setActiveTab] = useState<TabType>('vehicles');
   const [refreshing, setRefreshing] = useState(false);
-  const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
 
   // System states (5 Microservices)
   const [health, setHealth] = useState<ServiceHealth>({
@@ -90,21 +89,6 @@ export function App() {
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const checkout = params.get('checkout');
-    if (checkout !== 'success' && checkout !== 'cancelled') return;
-
-    const paymentId = params.get('payment_id');
-    setActiveTab('reservations');
-    setCheckoutNotice(
-      checkout === 'success'
-        ? `Stripe Checkout completed${paymentId ? ` for payment #${paymentId}` : ''}. DriveHub will mark it paid after the signed webhook is processed.`
-        : 'Stripe Checkout was cancelled. No payment was completed.',
-    );
-    window.history.replaceState({}, '', `${window.location.pathname}${window.location.hash}`);
-  }, []);
-
   const handleBookingSuccess = (_bookingId: number) => {
     setActiveTab('reservations');
     loadData();
@@ -123,15 +107,6 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {checkoutNotice && (
-          <div className="mb-5 flex items-center justify-between gap-4 border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
-            <span>{checkoutNotice}</span>
-            <div className="flex shrink-0 gap-2">
-              <button onClick={loadData} className="font-semibold underline">Refresh status</button>
-              <button onClick={() => setCheckoutNotice(null)} aria-label="Dismiss checkout message">×</button>
-            </div>
-          </div>
-        )}
         {activeTab === 'vehicles' && (
           <VehiclesTab
             vehicles={vehicles}

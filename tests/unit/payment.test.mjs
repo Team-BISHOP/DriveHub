@@ -117,7 +117,7 @@ test("Stripe checkout creates a hosted test session and persists its idempotency
             assert.equal(created.params.line_items[0].price_data.unit_amount, 12000);
             assert.equal(created.params.success_url.includes("{CHECKOUT_SESSION_ID}"), true);
             assert.equal(JSON.stringify(created.params).includes("cardNumber"), false);
-            assert.equal(created.options.idempotencyKey, "drivehub-payment-1-checkout-1");
+            assert.match(created.options.idempotencyKey, /^drivehub-payment-1-checkout-1-[0-9a-f-]{36}$/i);
             assert.ok(queries.some(({ sql }) => sql.includes("stripe_checkout_session_id=$2")));
             assert.equal(queries.at(-1).sql, "RELEASE");
         });

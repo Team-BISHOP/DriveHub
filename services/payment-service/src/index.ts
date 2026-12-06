@@ -311,7 +311,8 @@ app.post("/payments/:id/checkout", async (req, res) => {
                 success_url: successUrl.toString(),
                 cancel_url: cancelUrl.toString(),
             },
-            { idempotencyKey: `drivehub-payment-${payment.id}-checkout-${attempt}` }
+            // Include a per-request UUID so shared test keys or reset DBs never collide on Stripe idempotency keys
+            { idempotencyKey: `drivehub-payment-${payment.id}-checkout-${attempt}-${randomUUID()}` }
         );
         if (!session.url) throw new Error("Stripe did not return a Checkout URL");
 

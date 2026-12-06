@@ -160,6 +160,7 @@ test("Stripe Checkout is disabled unless a test-mode secret key is configured", 
         await withServer(async (url) => {
             const response = await fetch(`${url}/payments/1/checkout`, { method: "POST" });
             assert.equal(response.status, 503);
+            assert.match((await response.json()).error, /STRIPE_SECRET_KEY/);
         });
     } finally {
         if (previous !== undefined) process.env.STRIPE_SECRET_KEY = previous;

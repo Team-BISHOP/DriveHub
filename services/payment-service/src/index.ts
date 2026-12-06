@@ -37,7 +37,10 @@ function getStripe(): Stripe {
     if (stripeClient) return stripeClient;
     const secretKey = process.env.STRIPE_SECRET_KEY;
     if (!secretKey?.startsWith("sk_test_")) {
-        throw new HttpError(503, "Stripe test mode is not configured");
+        throw new HttpError(
+            503,
+            "Stripe Checkout is unavailable. Set STRIPE_SECRET_KEY to an sk_test_ key in the project-root .env, then recreate payment-service. Cash Desk is still available.",
+        );
     }
     stripeClient = new Stripe(secretKey);
     return stripeClient;

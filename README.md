@@ -85,7 +85,7 @@ The card option requires **both** a Stripe test secret key and a webhook signing
 3. Install and authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli). Start webhook forwarding in a separate terminal:
    ```bash
    stripe login
-   stripe listen --forward-to localhost:3003/webhooks/stripe
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.payment_failed --forward-to http://localhost:3003/webhooks/stripe
    ```
 4. Copy the listener's `whsec_...` signing secret into the same `.env`:
    ```dotenv
